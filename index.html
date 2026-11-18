@@ -177,6 +177,7 @@ h2 .ar{font-weight:400;margin-left:6px}
 .dfilter{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px}
 .dfilter input{flex:1 1 320px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px;font-size:17px;min-width:0}
 .dfilter .cats{padding:0}
+.repf label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.repf .finput{width:auto!important;flex:0 0 auto!important;display:inline-block;padding:8px!important;font-size:15px!important}
 .linkbtn{border:0;background:none;color:var(--info);font-weight:700;text-decoration:underline;cursor:pointer}
 .draftbar{display:flex;gap:8px;align-items:center;overflow-x:auto;padding:10px 14px 0;max-width:1440px;margin:0 auto}
 .dlabel{font-size:13px;color:var(--ink2);font-weight:600;flex:none}
@@ -475,7 +476,9 @@ dialog::backdrop{background:rgba(10,15,20,.55)}
 </section>
 <section id="maintView" class="board" aria-label="Maintenance"><div id="maintList"></div></section>
 <section id="reportView" class="board" aria-label="Day report">
-  <div class="dfilter"><label class="flabel" style="margin:0">Date <input type="date" id="repDate" class="finput" style="width:auto;display:inline-block;margin-left:8px"></label></div>
+  <div class="dfilter repf"><label class="flabel" style="margin:0">From <input type="date" id="repDate" class="finput"><input type="time" id="repFromT" class="finput" value="00:00"></label>
+    <label class="flabel" style="margin:0">To <input type="date" id="repToD" class="finput"><input type="time" id="repToT" class="finput" value="23:59"></label>
+    <button class="btn" type="button" data-repday>Whole day</button></div>
   <div id="reportBody"></div>
 </section>
 <section id="settingsView" class="board" aria-label="Settings"><div id="settingsBody"></div></section>
@@ -716,7 +719,7 @@ const pressEnd=()=>{ if(!PRESSING) return; setTimeout(()=>{ PRESSING=false; if(P
 document.addEventListener("pointerup",pressEnd,true); document.addEventListener("pointercancel",pressEnd,true);
 function scheduleRefresh(){ clearTimeout(refreshTimer); refreshTimer=setTimeout(()=>{
   if(PRESSING){ PRESS_WANT=true; return; }
-  const a=document.activeElement, STATIC=["sq","ofFrom","ofTo","ofSel","lyRef","phone","bq","pscan","dq","oq","repDate","rFrom","rTo"];
+  const a=document.activeElement, STATIC=["sq","ofFrom","ofTo","ofSel","lyRef","phone","bq","pscan","dq","oq","repDate","repFromT","repToD","repToT","rFrom","rTo"];
   if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&!STATIC.includes(a.id)&&!$("dlg").contains(a)){ refreshWanted=true; return; }   // never wipe what someone is typing
   if(typeof refreshAll==="function"&&SET&&BIKES) refreshAll(); },60); }
 document.addEventListener("focusout",()=>{ if(refreshWanted){ refreshWanted=false; scheduleRefresh(); } });
@@ -1543,11 +1546,42 @@ function openWA(id,no){
   $("dlgBody").innerHTML=`<h3>Send on WhatsApp</h3><div class="meta">${o.id} · ${inv.no}</div>
     <label class="flabel" for="waPhone">Customer mobile</label><div class="field"><span class="cc">+${esc(SET.countryCode)}</span><input id="waPhone" class="finput num" inputmode="tel" value="${digits(o.phone)}" placeholder="8-digit mobile"></div>
     <div class="flabel">Message</div><textarea id="waMsg" class="finput" rows="8">${esc(msg)}</textarea>
+    <p class="lnote" id="waLink">Preparing the PDF receipt link…</p>
     <p class="lnote">Opens WhatsApp on this PC with the message ready. Press Send in WhatsApp.</p>
     <div class="acts"><button data-docs="${id}|${no}">Back</button><button class="primary wa" data-wasend>Open WhatsApp</button></div>`;
-  const chk=()=>{document.querySelector("[data-wasend]").disabled=normPhone($("waPhone").value).length!==8;}; $("waPhone").oninput=chk; chk();
+  WA.busy=true;
+  const chk=()=>{document.querySelector("[data-wasend]").disabled=WA.busy||normPhone($("waPhone").value).length!==8;}; $("waPhone").oninput=chk; chk();
+  receiptLink(o,inv).then(url=>{ if(!WA||WA.no!==no||!$("waMsg")) return;
+      $("waMsg").value=$("waMsg").value.replace(/\s+$/,"")+`\n\nPDF receipt · الإيصال: ${url}`;
+      $("waLink").innerHTML="✓ PDF receipt link added to the message (valid 6 months)."; })
+    .catch(e=>{ if($("waLink")) $("waLink").innerHTML=`<span class="bad">Couldn't create the PDF link (${esc(e.message||String(e))}). The message will go without it.</span>`; })
+    .finally(()=>{ if(WA&&WA.no===no){ WA.busy=false; if($("waPhone")) chk(); } });
+}
+/* ---------- PDF receipt link: the receipt as an image, saved in the cloud under a long random key; the customer opens
+   r.html#key to view it and download it as a PDF. No sign-in needed; the link expires after 6 months. ---------- */
+const RLINK={};   // receipt no → link made on this PC this session (so reopening doesn't upload again)
+async function receiptJPEG(o,inv){
+  const W=720, CSSW=272, css=[...document.styleSheets].flatMap(sh=>{ try{ return [...sh.cssRules].map(r=>r.cssText); }catch(e){ return []; } }).filter(t=>/\.rc/.test(t)&&!t.startsWith("@")).join("\n");
+  const holder=document.createElement("div"); holder.style.cssText=`position:fixed;left:-9999px;top:0;width:${CSSW}px`;
+  holder.innerHTML=receiptHTML(o,inv); const r=holder.firstElementChild; r.style.cssText=`width:${CSSW}px;box-sizing:border-box;padding:10px 8px;margin:0;box-shadow:none;background:#fff;color:#000`;
+  document.body.appendChild(holder); const hCss=Math.ceil(r.getBoundingClientRect().height)+2; const xhtml=new XMLSerializer().serializeToString(r); holder.remove();
+  const k=W/CSSW, H=Math.ceil(hCss*k);
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${CSSW}" height="${hCss}" transform="scale(${k})"><div xmlns="http://www.w3.org/1999/xhtml"><style>${css}</style>${xhtml}</div></foreignObject></svg>`;
+  const img=new Image(); img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg); await img.decode();
+  const c=document.createElement("canvas"); c.width=W; c.height=H; const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,W,H); g.drawImage(img,0,0);
+  let q=0.85, url=c.toDataURL("image/jpeg",q); while(url.length>700000&&q>0.4){ q-=0.15; url=c.toDataURL("image/jpeg",q); }
+  return {url,w:W,h:H};
+}
+async function receiptLink(o,inv){
+  if(RLINK[inv.no]) return RLINK[inv.no];
+  const pic=await receiptJPEG(o,inv);
+  const key=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18)))).replace(/\+/g,"-").replace(/\//g,"_");
+  const doc={img:pic.url,w:pic.w,h:pic.h,no:rctNo(inv),order:o.id,shop:SET.company.name,shopAr:SET.company.ar||"",at:inv.at,created:NOW(),exp:NOW()+183*864e5,by:(CURUSER||{}).email||""};
+  await withTimeout(CLOUD.write([{t:"set",col:"receipts",id:key,data:doc}]),15000);
+  return RLINK[inv.no]=new URL("r.html#"+key,location.href).href;
 }
 function sendWA(){
+  if(WA.busy) return;
   const ph=normPhone($("waPhone").value), {o}=findInv(WA.id,WA.no);
   if(!o.phone){o.phone=ph; persistOrder(o);}
   window.open(`https://wa.me/${digits(SET.countryCode)}${ph}?text=${encodeURIComponent($("waMsg").value)}`,"_blank","noopener");
@@ -1596,6 +1630,17 @@ function renderMaint(){
 }
 
 /* ================= DAY REPORT, CASH COUNT, EXPORTS ================= */
+// Report figures for any period: invoices by their time, orders and bikes by the order time.
+function rangeData(a,b){
+  const inR=t=>t>=a&&t<b, invs=[]; ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(inR(i.at)) invs.push({o,i}); }));
+  const rev={}, ref={}, pay={}; let cashRef=0, disc=0;
+  invs.forEach(({i})=>{ i.items.forEach(it=>{ if(it.disc){ disc=r3(disc-it.amt); return; } if(it.amt>=0) rev[it.name]=r3((rev[it.name]||0)+it.amt); else ref[it.name]=r3((ref[it.name]||0)-it.amt); });
+    i.pays.forEach(p=>{ if(p.amt>=0) pay[p.m]=r3((pay[p.m]||0)+p.amt); else cashRef=r3(cashRef-p.amt); }); });
+  const created=ORDERS.filter(o=>inR(o.created)), qty={};
+  created.forEach(o=>o.lines.forEach(l=>{ const q=qty[l.name]||(qty[l.name]={n:0,cx:0,h:0});
+    if(l.state==="cancelled"||l.state==="cancelPending"){ q.cx++; return; } q.n++; q.h+=l.H!=null?+l.H:paidOf(l); }));
+  return {invs,rev,ref,pay,cashRef,disc,created,qty,bikes:created.reduce((a,o)=>a+o.lines.length,0),vouchers:created.flatMap(o=>vouchersOf(o))};
+}
 function dayData(D){
   const invs=[]; ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(dayKey(i.at)===D) invs.push({o,i}); }));
   const rev={}, ref={}, pay={}; let cashRef=0, disc=0;
@@ -1635,20 +1680,33 @@ function exportOffers(){ const rows=offerRows(OFR.from,OFR.to,OFR.sel);
 function refreshOffRep(){ const box=$("offRep"); if(!box) return; box.outerHTML=offersReportHTML(OFR.from); }
 function renderReport(){
   const D=$("repDate").value||dayKey(NOW()); $("repDate").value=D; if(OFR&&OFR.day!==D) OFR=null;
-  const x=dayData(D), L=DAYS_LOG[D]||{};
+  if(!$("repToD").value||$("repToD").value<D) $("repToD").value=D;
+  const fT=$("repFromT").value||"00:00", tD=$("repToD").value, tT=$("repToT").value||"23:59";
+  const a=new Date(`${D}T${fT}`).getTime(), b=new Date(`${tD}T${tT}`).getTime()+60e3;
+  const whole=fT==="00:00"&&tT==="23:59"&&tD===D;          // exactly one full day: cash drawer and Close day apply
+  const x=rangeData(a,b), L=DAYS_LOG[D]||{};
+  const nice=(d,t)=>`${DAYS[new Date(d+"T12:00").getDay()].slice(0,3)} ${d} ${t}`;
+  const title=whole?`${DAYS[new Date(D+"T12:00").getDay()]} ${D}`:`${nice(D,fT)} → ${nice(tD,tT)}`;
+  const qRows=Object.entries(x.qty).sort((p,q)=>q[1].n-p[1].n), qT=qRows.reduce((s,[k,v])=>({n:s.n+v.n,cx:s.cx+v.cx,h:s.h+v.h}),{n:0,cx:0,h:0});
+  const qtyTbl=`<div class="spanel"><h3>Bikes rented by type</h3><table class="rtbl"><tr><th>Bike type</th><th class="r">Rented</th><th class="r">Cancelled</th><th class="r">Hours</th></tr>
+    ${qRows.length?qRows.map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${v.n}</td><td class="r num">${v.cx||""}</td><td class="r num">${fmtH(v.h)}</td></tr>`).join(""):`<tr><td colspan="4" class="muted">No bikes rented in this period</td></tr>`}
+    <tr class="t"><td>Total</td><td class="r num">${qT.n}</td><td class="r num">${qT.cx||""}</td><td class="r num">${fmtH(qT.h)}</td></tr></table>
+    <p class="lnote">Counted by order time. Hours: charged hours for returned bikes, booked hours for bikes still out.</p></div>`;
   const sum=o=>r3(Object.values(o).reduce((a,b)=>a+b,0));
   const revT=sum(x.rev), refT=sum(x.ref), payT=sum(x.pay), cashIn=x.pay["Cash"]||0;
   const expected=r3((+L.float||0)+(+L.topup||0)+cashIn-x.cashRef), diff=L.counted!==undefined&&L.counted!==""?r3(+L.counted-expected):null;
   const openNow=ORDERS.reduce((a,o)=>a+o.lines.filter(l=>OPEN.includes(l.state)).length,0), toSettle=ORDERS.reduce((a,o)=>a+o.lines.filter(l=>SETTLE.includes(l.state)).length,0);
   const tbl=(title,obj,neg)=>`<div class="spanel"><h3>${title}</h3><table class="rtbl"><tr><th>Item</th><th class="r">KWD</th></tr>${Object.keys(obj).length?Object.entries(obj).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${f(neg?-v:v)}</td></tr>`).join(""):`<tr><td colspan="2" class="muted">None</td></tr>`}<tr class="t"><td>Total</td><td class="r num">${f(neg?-sum(obj):sum(obj))}</td></tr></table></div>`;
   $("reportBody").innerHTML=`
-    <div class="spanel"><h3>${DAYS[new Date(D+"T12:00").getDay()]} ${D}${multiBranch()?` · ${esc(brCur().name)}`:""}</h3>
+    <div class="spanel"><h3>${title}${multiBranch()?` · ${esc(brCur().name)}`:""}</h3>
       <p>${x.created.length} orders · ${x.bikes} bikes · ${x.invs.length} documents · ${x.vouchers.length} coffee voucher${x.vouchers.length===1?"":"s"} issued${x.vouchers.length?` (${x.vouchers.map(v=>v.code).join(", ")})`:""}</p>
       ${D===dayKey(NOW())&&(openNow||toSettle||DRAFTS.length)?`<p class="warnmsg">Before closing: ${openNow} bike(s) still out or waiting · ${toSettle} to settle · ${DRAFTS.length} unfinished ticket(s).</p>`:""}
       <p><b>Net revenue:</b> <span class="num">${f(revT-refT-x.disc)}</span> KWD (sales ${f(revT)} − refunds ${f(refT)}${x.disc?` − special discounts ${f(x.disc)}`:""})</p></div>
+    ${qtyTbl}
     ${offersReportHTML(D)}
     <div class="rgrid">${tbl("Revenue by bike type",x.rev)}${tbl("Refunds by bike type",x.ref,true)}${tbl("Received by payment method",x.pay)}</div>
-    <div class="spanel"><h3>Cash drawer</h3><div class="sgrid">
+    ${whole?"":`<div class="spanel"><p class="lnote" style="margin:0">Cash drawer and Close day work per day. Tap <b>Whole day</b> to see them.</p></div>`}
+    <div class="spanel" ${whole?"":"hidden"}><h3>Cash drawer</h3><div class="sgrid">
       <label>Opening float<input class="num" id="cFloat" inputmode="decimal" value="${L.float??""}"></label>
       <label>Top-up from main cash<input class="num" id="cTop" inputmode="decimal" value="${L.topup??""}"></label>
       <label>Cash received<input class="num" value="${f(cashIn)}" disabled></label>
@@ -1657,7 +1715,7 @@ function renderReport(){
       <label>Counted cash<input class="num" id="cCount" inputmode="decimal" value="${L.counted??""}"></label></div>
       <p>${diff===null?"Enter the counted cash at closing.":diff===0?'<span class="okmsg">Drawer balances.</span>':`<span class="warnmsg">Difference ${f(diff)} KWD</span>`}${expected<0?' · <span class="warnmsg">Drawer negative: top-up from main cash needed.</span>':""}</p>
       <div class="btnrow"><button class="btn" data-savecash="${D}">Save cash count</button></div></div>
-    <div class="spanel"><h3>Close day & export for Odoo</h3>
+    <div class="spanel" ${whole?"":"hidden"}><h3>Close day & export for Odoo</h3>
       <p class="lnote">Saves 4 files${META.folderName?` into the folder <b>${esc(META.folderName)}</b>`:" to Downloads (choose a backup folder in Settings to save automatically)"}: customers, invoices, payments (CSV files to import into Odoo, in that order), detailed transactions (CSV) and a full backup${multiBranch()?`, for <b>${esc(brCur().name)}</b> only`:""}.</p>
       ${(!SET.accounts.journal||SET.methods.some(m=>!SET.accounts[m]))?`<p class="warnmsg">Odoo journals are missing in Settings (sales journal, or a payment journal per method). Odoo will ask for them on import.</p>`:""}${!brCur().analytic?`<p class="warnmsg">No Odoo analytic account set for ${esc(brCur().name)} (Settings → Branches). Invoice lines will have no analytic.</p>`:""}
       <div class="btnrow"><button class="btn pri" data-closeday="${D}">Close day & save files</button><button class="btn" data-exp="cust|${D}">1 · Customers CSV</button><button class="btn" data-exp="inv|${D}">2 · Invoices CSV</button><button class="btn" data-exp="pay|${D}">3 · Payments CSV</button><button class="btn" data-exp="det|${D}">Details CSV</button></div>
@@ -2149,6 +2207,7 @@ document.addEventListener("click",e=>{
     SETDIRTY=true; const card=document.querySelector(`[data-cof="${id}"]`); card.querySelector('[data-cf="name"]').focus(); return; }
   if(x=c("[data-codel]")){ const card=document.querySelector(`[data-cof="${x.dataset.codel}"]`); if(card&&confirm("Delete this offer? Orders already paid keep their prices.")){ card.remove(); SETDIRTY=true; toast("Press Save all to delete it for every desk."); } return; }
     if(c("[data-savesettings]")) return saveSettings();
+  if(c("[data-repday]")){ $("repFromT").value="00:00"; $("repToT").value="23:59"; $("repToD").value=$("repDate").value; REPORT_DIRTY=false; return renderReport(); }
   if(x=c("[data-act]")){ const a=x.dataset.act; ({close:()=>$("dlg").close(),doreturn:doReturn,doreturnall:doReturnAll,doswap:doSwap,docancel:doCancel,dosettle:doSettle,dorefund:doRefund}[a]||(()=>{}))(); }
 });
 $("dlg").addEventListener("close",()=>$("dlg").classList.remove("wide"));
@@ -2166,7 +2225,7 @@ $("dq").oninput=e=>{ DF.q=e.target.value; renderBoard(); };
 $("sq").oninput=()=>renderSettle();
 $("oq").oninput=()=>renderOrders();
 $("rFrom").onchange=e=>{OR.from=e.target.value;renderOrders();}; $("rTo").onchange=e=>{OR.to=e.target.value;renderOrders();};
-$("repDate").onchange=()=>{REPORT_DIRTY=false;renderReport();};
+["repDate","repFromT","repToD","repToT"].forEach(id=>$(id).onchange=()=>{ if(id==="repDate"&&$("repToD").value<$("repDate").value) $("repToD").value=$("repDate").value; REPORT_DIRTY=false; renderReport(); });
 $("reportBody").addEventListener("input",e=>{ if(e.target.id&&/^c(Float|Top|Count)$/.test(e.target.id)) REPORT_DIRTY=true; });
 $("settingsBody").addEventListener("input",()=>{SETDIRTY=true;}); $("settingsBody").addEventListener("change",()=>{SETDIRTY=true;});
 document.addEventListener("input",e=>{ const t=e.target; if(t&&/^(amt|samt|cFloat|cTop|cCount)$/.test(t.id)){ const v=latinDigits(t.value).replace(/\u066B/g,"."); if(v!==t.value) t.value=v; } });

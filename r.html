@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Ghost Bike receipt</title>
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#F3F5F7;--card:#fff;--ink:#16202B;--muted:#5B6878;--line:#DCE3EA;--go:#1F8A5B}
+@media (prefers-color-scheme:dark){:root{--bg:#0F161E;--card:#17212C;--ink:#E7EDF3;--muted:#9AA8B7;--line:#2A3846;--go:#2FB878}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,Tahoma,sans-serif;padding:20px 16px 40px}
+.wrap{max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1{font-size:19px;margin:0;text-align:center}
+h1 span{display:block;font-size:16px;color:var(--muted);font-weight:600}
+.paper{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.paper img{max-width:100%;height:auto;display:block;margin:0 auto}
+.btns{display:grid;gap:10px}
+button{font:600 16px inherit;font-family:inherit;padding:14px;border-radius:12px;border:0;background:var(--go);color:#fff;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.msg{text-align:center;color:var(--muted)}
+.ar{direction:rtl;font-family:Tahoma,"Segoe UI",sans-serif}
+</style></head><body>
+<div class="wrap">
+  <h1 id="shop">Ghost Bike<span class="ar">جوست بايك</span></h1>
+  <div id="box" class="msg">Loading your receipt…<div class="ar">جارٍ تحميل الإيصال…</div></div>
+</div>
+<script src="config.js"></script>
+<script>
+(function(){
+  var key=(location.hash||"").slice(1), box=document.getElementById("box");
+  function fail(en,ar){ box.innerHTML=en+'<div class="ar">'+ar+'</div>'; }
+  if(!/^[A-Za-z0-9_-]{20,40}$/.test(key)) return fail("This receipt link is not valid.","رابط الإيصال غير صحيح.");
+  var C=window.FIREBASE_CONFIG||{};
+  var url="https://firestore.googleapis.com/v1/projects/"+encodeURIComponent(C.projectId)+"/databases/(default)/documents/receipts/"+key+"?key="+encodeURIComponent(C.apiKey);
+  fetch(url).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(d){
+    var F=d.fields||{}, v=function(k){ var x=F[k]||{}; return x.stringValue!=null?x.stringValue:(x.integerValue!=null?+x.integerValue:(x.doubleValue!=null?x.doubleValue:"")); };
+    var img=v("img"), no=v("no"), shop=v("shop")||"Ghost Bike", shopAr=v("shopAr");
+    if(!/^data:image\/jpeg;base64,/.test(img)) throw new Error("bad");
+    document.title=shop+" receipt "+no;
+    document.getElementById("shop").innerHTML=esc(shop)+(shopAr?'<span class="ar">'+esc(shopAr)+'</span>':"");
+    box.className=""; box.innerHTML='<div class="paper"><img id="pic" alt="Receipt '+esc(no)+'"></div>'+
+      '<div class="btns"><button id="pdf">Download PDF · تحميل PDF</button><button class="alt" id="png">Save image · حفظ الصورة</button></div>'+
+      '<div class="msg">Receipt '+esc(no)+'</div>';
+    document.getElementById("pic").src=img;
+    var name=(shop+"-receipt-"+no).replace(/[^A-Za-z0-9_-]+/g,"-");
+    document.getElementById("pdf").onclick=function(){ save(new Blob([jpegToPdf(img.split(",")[1],+v("w")||720,+v("h")||1200)],{type:"application/pdf"}),name+".pdf"); };
+    document.getElementById("png").onclick=function(){ save(dataBlob(img),name+".jpg"); };
+  }).catch(function(e){
+    if(String(e.message)==="403"||String(e.message)==="404") fail("This receipt link has expired or doesn't exist. Please ask the shop for a new one.","انتهت صلاحية رابط الإيصال أو أنه غير موجود. يرجى طلب رابط جديد من المحل.");
+    else fail("Couldn't load the receipt. Check your internet connection and try again.","تعذّر تحميل الإيصال. تحقق من الاتصال بالإنترنت وحاول مرة أخرى.");
+  });
+  function esc(s){ return String(s).replace(/[&<>"']/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function dataBlob(u){ var b=atob(u.split(",")[1]), a=new Uint8Array(b.length); for(var i=0;i<b.length;i++) a[i]=b.charCodeAt(i); return new Blob([a],{type:"image/jpeg"}); }
+  function save(blob,name){ var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },2000); }
+  // One-page PDF holding the receipt picture, 80 mm wide (receipt-roll width)
+  function jpegToPdf(b64,w,h){
+    var bin=atob(b64), pw=226.77, ph=Math.round(pw*h/w*100)/100, parts=[], off=[], len=0;
+    function add(s){ parts.push(s); len+=s.length; }
+    function obj(n,body){ off[n]=len; add(n+" 0 obj\n"+body+"\nendobj\n"); }
+    add("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2,"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    obj(3,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+pw+" "+ph+"] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>");
+    obj(4,"<< /Type /XObject /Subtype /Image /Width "+w+" /Height "+h+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+bin.length+" >>\nstream\n"+bin+"\nendstream");
+    var cs="q "+pw+" 0 0 "+ph+" 0 0 cm /Im0 Do Q";
+    obj(5,"<< /Length "+cs.length+" >>\nstream\n"+cs+"\nendstream");
+    var x=len, t="xref\n0 6\n0000000000 65535 f \n"; for(var i=1;i<=5;i++) t+=String(off[i]).padStart(10,"0")+" 00000 n \n";
+    add(t+"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+x+"\n%%EOF\n");
+    var all=parts.join(""), out=new Uint8Array(all.length); for(var j=0;j<all.length;j++) out[j]=all.charCodeAt(j)&255; return out;
+  }
+})();
+</script>
+</body></html>
