@@ -833,6 +833,9 @@ function keyRate(o,l,k){ const p=o.p; return k==="nbk"?l.rate*(1-p.nbkPct/100):k
 // Client's own offers (Settings → Offers): a fixed price per hour on chosen bikes, selected by staff. The cheapest price wins; free first hour stays first.
 const coOf=(o,k)=>(o.co||[]).find(c=>"co:"+c.id===k);
 function lineKey(o,l){ const k=baseKey(o,l); if(k==="sn"||k==="ly") return k;
+  // "% off all bikes" offer: when selected it replaces every other price (the biggest % if two are selected)
+  const pcts=(o.co||[]).filter(c=>c.kind==="pct"&&+c.pct>0&&!(c.menOnly&&l.noCo));
+  if(pcts.length) return "co:"+pcts.reduce((a,c)=>(+c.pct>+a.pct?c:a)).id;
   let best=null; (o.co||[]).forEach(c=>{ const pr=c.prices&&c.prices[l.bikeId]; if(pr==null||pr===""||(c.menOnly&&l.noCo)) return; if(!best||+pr<best.p) best={id:c.id,p:+pr}; });
   if(!best) return k;
   if(!(o.co||[]).some(c=>c.v2)) return best.p<keyRate(o,l,k)-1e-9?"co:"+best.id:k;   // orders sold before v35 keep the old rule
@@ -845,16 +848,16 @@ function priceFor(o,l,H){
     case "sun": return r3(l.rate*(1-p.sunPct/100)*H);
     case "mon": return r3(p.monPrice*H);
     case "wed": return r3(p.wedPrice*H);  // bundle with free coffee: may exceed the normal rate by design
-    default:    { const c=coOf(o,k); return r3((c?+c.prices[l.bikeId]:l.rate)*H); }
+    default:    { const c=coOf(o,k); if(c&&c.kind==="pct") return r3(l.rate*(1-(+c.pct)/100)*H); return r3((c?+c.prices[l.bikeId]:l.rate)*H); }
   }
 }
 const OFFER_LABEL={sn:"Special needs",ly:"Loyalty member",nbk:"NBK employee",sun:"Sunday men's offer",mon:"Monday offer",wed:"Wednesday ladies offer",none:"Normal rate"};
 const offerName=(k,o)=>{ if(!k||!k.startsWith("co:")) return OFFER_LABEL[k]; const c=coOf(o||{},k)||(SET.customOffers||[]).find(x=>"co:"+x.id===k); return c?c.name:"Offer"; };
-function offerDetail(k,p){ if(k&&k.startsWith("co:")) return "Special price on selected bikes"; return {sn:"First hour free on the rider's bike",ly:"First hour free on the member's bike",nbk:`${p.nbkPct}% off all bikes`,sun:`${p.sunPct}% off all bikes`,
+function offerDetail(k,p){ if(k&&k.startsWith("co:")){ const c=(SET.customOffers||[]).find(x=>"co:"+x.id===k); return c&&c.kind==="pct"?`${c.pct}% off all bikes`:"Special price on selected bikes"; } return {sn:"First hour free on the rider's bike",ly:"First hour free on the member's bike",nbk:`${p.nbkPct}% off all bikes`,sun:`${p.sunPct}% off all bikes`,
   mon:`${f(p.monPrice)} KWD/hour on selected bikes`,wed:`${f(p.wedPrice)} KWD/hour on selected bikes + free coffee`,none:"No offer applies"}[k];}
 // pseudo-order from the ticket on screen
 const activeCO=()=>(SET.customOffers||[]).filter(c=>c.active);
-const chosenCO=()=>activeCO().filter(c=>(S.co||[]).includes(c.id)).map(c=>({id:c.id,name:c.name,ar:c.ar||"",prices:{...c.prices},coffee:!!c.coffee,menOnly:!!c.menOnly,v2:1}));
+const chosenCO=()=>activeCO().filter(c=>(S.co||[]).includes(c.id)).map(c=>({id:c.id,name:c.name,ar:c.ar||"",prices:{...(c.prices||{})},...(c.kind==="pct"?{kind:"pct",pct:+c.pct}:{}),coffee:!!c.coffee,menOnly:!!c.menOnly,v2:1}));
 function ticketCtx(){return {nbk:S.nbk,dow:todayDow(),dayOffer:S.dayOffer,p:SET.offers,co:chosenCO()};}
 // Sunday/Wednesday: a chip on each bike shows who gets the day offer. Tap it on a bike ridden by someone who doesn't qualify.
 const sunMulti=()=>todayDow()===0&&S.sel.length>1&&!S.dayOffer&&SET.offers.sunOn!==false;   // Sunday group, customer not a man: tick each man's bike
@@ -863,7 +866,7 @@ function dayChip(code,b){ const dow=todayDow(); if(!(dow===0||(dow===3&&b.wed)))
   return `<button class="snchip daychip" data-daycode="${code}" aria-pressed="${on}" title="${dow===0?"Sunday men's":"Wednesday ladies"} offer on this bike">${sym}</button>`; }
 function ticketLine(code,i){const u=unit(code),b=bikeById(u.bikeId);return {code,bikeId:b.id,name:b.name,rate:b.rate,mon:b.mon,wed:b.wed,sn:S.sn&&(S.snCodes||[]).includes(code),ly:S.ly&&(S.lyCodes||[]).includes(code),day:S.dayOffer?!(S.dayOff||[]).includes(code):(sunMulti()&&(S.dayOn||[]).includes(code)),noCo:S.sel.length>1&&(S.coOff||[]).includes(code)};}
 // Men-only offer, 2+ bikes: a ♂ mark on each bike in the offer; tap it off on a bike not ridden by a man
-function coChip(code,b){ if(S.sel.length<2) return ""; const cs=chosenCO().filter(c=>c.menOnly&&c.prices[b.id]!=null&&c.prices[b.id]!==""); if(!cs.length) return "";
+function coChip(code,b){ if(S.sel.length<2) return ""; const cs=chosenCO().filter(c=>c.menOnly&&(c.kind==="pct"||(c.prices[b.id]!=null&&c.prices[b.id]!==""))); if(!cs.length) return "";
   return `<button class="snchip daychip" data-cooff="${code}" aria-pressed="${!(S.coOff||[]).includes(code)}" title="${esc(cs.map(c=>c.name).join(", "))} on this bike (men only)">♂ Offer</button>`; }
 /* ================= 1 · NEW RENTAL ================= */
 const S={coOff:[],co:[],hours:1,ly:false,lyCodes:[],lyRef:"",sel:[],snCodes:[],dayOff:[],dayOn:[],custId:null,walkin:false,sn:false,nbk:false,dayOffer:false,q:"",cat:"Popular",draftId:null,
@@ -940,7 +943,7 @@ function renderNew(){
   $("ruleNote").textContent=O_.halfOnlyMulti?`Back within ${O_.graceMin} min: full refund. 1 hour: after that the full hour; after the hour ${O_.overFree} min free, then every started hour. 2 hours or more: no refund after ${O_.graceMin} min; after the booked hours ${O_.overFree} min free, up to ${O_.overHalf} min = half an hour, then a full hour.`
     :`Back within ${O_.graceMin} min: full refund; within ${O_.halfUpTo} min: half an hour is charged and the rest refunded. After each hour: ${O_.overFree} min free, up to ${O_.overHalf} min = half an hour, then a full hour.${O_.noEarlyRefund?` Bookings of 2 hours or more: no refund after ${O_.graceMin} min.`:""}`;
   const ACO=activeCO(); S.co=(S.co||[]).filter(id=>ACO.some(c=>c.id===id));
-  $("coBox").innerHTML=ACO.map(c=>{ const ps=BIKES.filter(b=>c.prices[b.id]!=null&&c.prices[b.id]!=="").map(b=>`${esc(b.name)} ${f(+c.prices[b.id])}`);
+  $("coBox").innerHTML=ACO.map(c=>{ const ps=c.kind==="pct"?[`${c.pct}% off all bikes`]:BIKES.filter(b=>(c.prices||{})[b.id]!=null&&c.prices[b.id]!=="").map(b=>`${esc(b.name)} ${f(+c.prices[b.id])}`);
     return `<button class="toggle" data-co="${esc(c.id)}" aria-pressed="${S.co.includes(c.id)}"><span>${esc(c.name)}${c.ar?` <span class="ar">${esc(c.ar)}</span>`:""}<small>${ps.slice(0,3).join(" · ")}${ps.length>3?` · +${ps.length-3} more`:""}${c.coffee?" · + free coffee":""}${c.menOnly?" · men only (♂)":""}</small></span><span class="sw" aria-hidden="true"></span></button>`; }).join("");
   $("tLY").setAttribute("aria-pressed",S.ly); $("lyRef").hidden=!S.ly||O_.lyOn===false; if(document.activeElement!==$("lyRef")) $("lyRef").value=S.lyRef||"";
   $("tSN").setAttribute("aria-pressed",S.sn); $("tNBK").setAttribute("aria-pressed",S.nbk);
@@ -1856,8 +1859,11 @@ const coCard=c=>`<div class="spanel cocard" data-cof="${esc(c.id)}">
       <label>Arabic name<input data-cf="ar" dir="rtl" value="${esc(c.ar||"")}"></label>
       <label class="onsw" style="align-self:end"><input type="checkbox" data-cf="active" ${c.active?"checked":""}> Active (shown at the counter)</label>
       <label class="onsw" style="align-self:end"><input type="checkbox" data-cf="coffee" ${c.coffee?"checked":""}> Free coffee from Milo Cafe (one per bike)</label>
-      <label class="onsw" style="align-self:end"><input type="checkbox" data-cf="menOnly" ${c.menOnly?"checked":""}> Men only: ♂ mark on each bike (2+ bikes: tap it off on bikes not for men)</label></div>
-    <div style="overflow-x:auto"><table class="stbl"><tr><th>Bike type</th><th>Normal KWD/h</th><th>Offer KWD/h</th></tr>
+      <label class="onsw" style="align-self:end"><input type="checkbox" data-cf="menOnly" ${c.menOnly?"checked":""}> Men only: ♂ mark on each bike (2+ bikes: tap it off on bikes not for men)</label>
+      <label>Offer type<select data-cf="kind"><option value="price" ${c.kind!=="pct"?"selected":""}>Fixed price per bike</option><option value="pct" ${c.kind==="pct"?"selected":""}>% off all bikes</option></select></label>
+      <label data-part="pct" ${c.kind==="pct"?"":"hidden"}>Discount % on all bikes<input data-cf="pct" type="number" min="1" max="100" step="0.5" value="${c.kind==="pct"?esc(String(c.pct)):""}" placeholder="e.g. 25"></label></div>
+    <p class="lnote" data-part="pct" ${c.kind==="pct"?"":"hidden"}>When staff select this offer it replaces every other price on every bike (normal, day offers, NBK and other offers). Special needs and Loyalty free first hour still apply first.</p>
+    <div style="overflow-x:auto" data-part="price" ${c.kind==="pct"?"hidden":""}><table class="stbl"><tr><th>Bike type</th><th>Normal KWD/h</th><th>Offer KWD/h</th></tr>
       ${BIKES.map(b=>`<tr><td>${esc(b.name)}${b.active?"":' <span class="muted">(inactive)</span>'}</td><td class="num">${f(b.rate)}</td><td><input class="n" data-cfp="${b.id}" inputmode="decimal" placeholder="—" value="${c.prices&&c.prices[b.id]!=null?c.prices[b.id]:""}"></td></tr>`).join("")}</table></div>
     <div class="btnrow"><button class="btn warn" data-codel="${esc(c.id)}">Delete offer</button></div></div>`;
 function offersTabHTML(){ const O=SET.offers;
@@ -1998,8 +2004,12 @@ function collectChanges(){
   document.querySelectorAll("[data-on]").forEach(i=>{ if(changed(i)) sc.push([["offers",i.dataset.on],i.checked]); });
   if($("coList")){ const list=[...document.querySelectorAll("[data-cof]")].map(card=>{ const g=k=>card.querySelector(`[data-cf="${k}"]`); const prices={};
       card.querySelectorAll("[data-cfp]").forEach(i=>{ const v=String(i.value).trim(); if(v==="") return; const n=parseAmt(v); if(!(n>=0)) err=`Offer “${g("name").value.trim()||"new offer"}”: check the price for ${(bikeById(i.dataset.cfp)||{}).name}.`; else prices[i.dataset.cfp]=r3(n); });
-      const o={id:card.dataset.cof,name:g("name").value.trim(),ar:g("ar").value.trim(),active:g("active").checked,prices}; if(g("coffee").checked) o.coffee=true; if(g("menOnly").checked) o.menOnly=true;
-      if(!o.name) err="Every offer needs a name."; else if(o.active&&!Object.keys(prices).length) err=`Offer “${o.name}”: enter a price for at least one bike, or switch it off.`;
+      const pctKind=g("kind")&&g("kind").value==="pct";
+      const o={id:card.dataset.cof,name:g("name").value.trim(),ar:g("ar").value.trim(),active:g("active").checked,prices:pctKind?{}:prices}; if(g("coffee").checked) o.coffee=true; if(g("menOnly").checked) o.menOnly=true;
+      if(pctKind){ o.kind="pct"; o.pct=r3(parseAmt(String(g("pct").value).trim())); }
+      if(!o.name) err="Every offer needs a name.";
+      else if(pctKind&&!(o.pct>0&&o.pct<=100)) err=`Offer “${o.name}”: enter a discount between 1 and 100 %.`;
+      else if(!pctKind&&o.active&&!Object.keys(prices).length) err=`Offer “${o.name}”: enter a price for at least one bike, or switch it off.`;
       return o; });
     if(JSON.stringify(list)!==JSON.stringify(clean(SET.customOffers||[]))) sc.push([["customOffers"],list]); }
   const brs=collectBranches(); let access=null;
@@ -2227,7 +2237,8 @@ $("oq").oninput=()=>renderOrders();
 $("rFrom").onchange=e=>{OR.from=e.target.value;renderOrders();}; $("rTo").onchange=e=>{OR.to=e.target.value;renderOrders();};
 ["repDate","repFromT","repToD","repToT"].forEach(id=>$(id).onchange=()=>{ if(id==="repDate"&&$("repToD").value<$("repDate").value) $("repToD").value=$("repDate").value; REPORT_DIRTY=false; renderReport(); });
 $("reportBody").addEventListener("input",e=>{ if(e.target.id&&/^c(Float|Top|Count)$/.test(e.target.id)) REPORT_DIRTY=true; });
-$("settingsBody").addEventListener("input",()=>{SETDIRTY=true;}); $("settingsBody").addEventListener("change",()=>{SETDIRTY=true;});
+$("settingsBody").addEventListener("input",()=>{SETDIRTY=true;}); $("settingsBody").addEventListener("change",e=>{ SETDIRTY=true;
+  const k=e.target.closest&&e.target.closest('[data-cf="kind"]'); if(k){ const card=k.closest("[data-cof]"); card.querySelectorAll("[data-part]").forEach(el=>el.hidden=el.dataset.part!==(k.value==="pct"?"pct":"price")); } });
 document.addEventListener("input",e=>{ const t=e.target; if(t&&/^(amt|samt|cFloat|cTop|cCount)$/.test(t.id)){ const v=latinDigits(t.value).replace(/\u066B/g,"."); if(v!==t.value) t.value=v; } });
 document.addEventListener("keydown",e=>{ if(e.key!=="Enter") return; if(e.target.id==="amt") addPayment(); if(e.target.id==="samt") addSettlePay(); });
 // barcode scanner typing outside any field (fast keystrokes ending with Enter)
