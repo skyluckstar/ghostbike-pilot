@@ -1697,8 +1697,8 @@ function offersReportHTML(D){ if(!OFR) OFR={from:D,to:D,sel:"",day:D};
     <p class="lnote">Counted by order date. Bikes not yet returned use their booked hours. Cancelled bikes are left out. Wednesday can show a negative discount (its price includes the coffee).</p>
     <div class="btnrow"><button class="btn" data-ofexp ${rows.length?"":"disabled"}>Export detailed list (${rows.length} bike${rows.length===1?"":"s"})</button></div></div>`; }
 function exportOffers(){ const rows=offerRows(OFR.from,OFR.to,OFR.sel);
-  const out=[["date","time","order","customer","mobile","bike code","bike type","offer","hours","status","normal price","charged","discount"]];
-  rows.sort((a,b)=>a.at-b.at).forEach(r=>out.push([r.d,clock(r.at),r.o.id,r.o.who,r.o.phone,r.l.code,r.l.name,r.name,fmtH(r.H).replace(" h",""),r.done?"returned":"out / not returned",f(r.normal),f(r.charged),f(r.disc)]));
+  const out=[["date","time","order","customer","mobile","bike code","bike type","offer","hours","status","normal price","charged","discount","user"]];
+  rows.sort((a,b)=>a.at-b.at).forEach(r=>out.push([r.d,clock(r.at),r.o.id,r.o.who,r.o.phone,r.l.code,r.l.name,r.name,fmtH(r.H).replace(" h",""),r.done?"returned":"out / not returned",f(r.normal),f(r.charged),f(r.disc),uName(r.o.by)]));
   const tag=(OFR.sel||"all-offers").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g,"-").replace(/^-|-$/g,"")||"offer";
   return saveFiles([{name:`${fileTag()}-offers-${tag}-${OFR.from}_to_${OFR.to}.csv`,data:csv(out)}]).then(w=>toast(w==="folder"?"Saved in the backup folder.":"Saved to Downloads.")); }
 function refreshOffRep(){ const box=$("offRep"); if(!box) return; box.outerHTML=offersReportHTML(OFR.from); }
@@ -1759,6 +1759,7 @@ const custXid=o=>o.custId?"ghostbike_cust_"+xid(o.custId):"ghostbike_walkin";
 const invXid=inv=>"ghostbike_inv_"+xid(inv.no);
 function dayInvs(D){ const out=[]; ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(dayKey(i.at)===D) out.push({o,i}); })); return out.sort((x,y)=>x.i.at-y.i.at); }
 // Exports work on any period R={a,b,tag}: every document keeps its own date, so a multi-day file imports into Odoo correctly.
+const uName=e=>String(e||"").split("@")[0];   // login → staff name shown in exports (e.g. karim@ghostbike.kw → karim)
 const dayR=D=>{ const a=new Date(D+"T00:00").getTime(); return {a,b:new Date(D+"T23:59").getTime()+60e3,tag:D}; };
 function rangeInvs(R){ const out=[]; ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(i.at>=R.a&&i.at<R.b) out.push({o,i}); })); return out.sort((x,y)=>x.i.at-y.i.at); }
 function exportInvoices(D){ return exportInvoicesR(dayR(D)); }
@@ -1769,19 +1770,19 @@ function exportInvoicesR(R){
   const rows=[["id","move_type","partner_id/id","invoice_date","ref","journal_id","invoice_line_ids/product_id","invoice_line_ids/name","invoice_line_ids/quantity","invoice_line_ids/price_unit","invoice_line_ids/account_id","invoice_line_ids/analytic_distribution"]];
   rangeInvs(R).forEach(({o,i})=>{ const cr=i.amount<0, sg=cr?-1:1;
     const items=i.items.length?i.items:[{name:"Bike rental",desc:"",amt:0}];
-    items.forEach((it,k)=>{ const head=k===0?[invXid(i),cr?"out_refund":"out_invoice",custXid(o),dayKey(i.at),`${i.no} · ${o.id}`,A.journal||""]:["","","","","",""];
+    items.forEach((it,k)=>{ const head=k===0?[invXid(i),cr?"out_refund":"out_invoice",custXid(o),dayKey(i.at),`${i.no} · ${o.id}${(i.by||o.by)?" · "+uName(i.by||o.by):""}`,A.journal||""]:["","","","","",""];
       rows.push([...head,it.disc?"":it.name,`${it.code?it.code+" ":""}${it.disc?"Special discount":it.name}${it.desc?" · "+it.desc:""}`,1,f(sg*it.amt),A.revenue||"",dist]); }); });
   return {name:`${fileTag()}-odoo-invoices-${R.tag}.csv`,data:csv(rows)};
 }
 function exportPaymentsR(R){
   const A=SET.accounts, rows=[["id","partner_id/id","date","amount","journal_id","payment_type","partner_type","memo","invoice_ids/id"]];
   rangeInvs(R).forEach(({o,i})=>{ (i.pays||[]).forEach((p,k)=>{ if(Math.abs(p.amt)<0.0005) return;
-    rows.push([invXid(i)+"_pay"+(k+1),custXid(o),dayKey(i.at),f(Math.abs(p.amt)),A[p.m]||p.m,p.amt<0?"outbound":"inbound","customer",`${i.no} · ${p.m}`,invXid(i)]); }); });
+    rows.push([invXid(i)+"_pay"+(k+1),custXid(o),dayKey(i.at),f(Math.abs(p.amt)),A[p.m]||p.m,p.amt<0?"outbound":"inbound","customer",`${i.no} · ${p.m}${(i.by||o.by)?" · "+uName(i.by||o.by):""}`,invXid(i)]); }); });
   return {name:`${fileTag()}-odoo-payments-${R.tag}.csv`,data:csv(rows)};
 }
 function exportDetailsR(R){
-  const rows=[["date","time","order","document","type","customer","mobile","bike code","bike","description","amount","payment methods","coffee voucher","note"]];
-  ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(!(i.at>=R.a&&i.at<R.b)) return; i.items.forEach(it=>rows.push([dayKey(i.at),clock(i.at),o.id,i.no,i.kind,o.who,o.phone,it.code,it.name,it.desc,f(it.amt),i.pays.map(p=>`${p.m} ${f(p.amt)}`).join(" + "),/Advance/.test(i.kind)?(it.voucher||(!o.lines.some(l=>l.voucher)&&o.voucher)||""):"",o.note||""])); }));
+  const rows=[["date","time","order","document","type","customer","mobile","bike code","bike","description","amount","payment methods","coffee voucher","note","user"]];
+  ORDERS.forEach(o=>o.invoices.forEach(i=>{ if(!(i.at>=R.a&&i.at<R.b)) return; i.items.forEach(it=>rows.push([dayKey(i.at),clock(i.at),o.id,i.no,i.kind,o.who,o.phone,it.code,it.name,it.desc,f(it.amt),i.pays.map(p=>`${p.m} ${f(p.amt)}`).join(" + "),/Advance/.test(i.kind)?(it.voucher||(!o.lines.some(l=>l.voucher)&&o.voucher)||""):"",o.note||"",uName(i.by||o.by)])); }));
   return {name:`${fileTag()}-details-${R.tag}.csv`,data:csv(rows)};
 }
 function exportCustomers(){ const rows=[["id","name","phone","x_studio_selection_field_7b0_1k3j55c0l","ref","customer_rank"],["ghostbike_walkin","Walk-in Customer","","","WALKIN",1]];
